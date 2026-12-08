@@ -202,6 +202,25 @@ check('New invoice numbers continue after the imported ones (no duplicates)', ne
 const swRes = await page.evaluate(async () => { const r = await fetch('/sw.js', { cache: 'no-store' }); return { status: r.status, type: r.headers.get('content-type') || '' }; });
 check('Service worker file (sw.js) is served', swRes.status === 200 && /javascript/.test(swRes.type), JSON.stringify(swRes));
 
+// 13. Browser-saved settings never leak from one company to another on the same browser
+const iso = await page.evaluate(() => {
+  const keep = window.CURRENT_COMPANY_ID;
+  window.CURRENT_COMPANY_ID = 'COMPANY_A'; window.reloadCompanyPrefs();
+  addAudit('EDIT', 'invoices', 'INV-A-SECRET', 'Total: PKR 1');
+  localStorage.setItem(mkKey('mk_stamp'), 'data:image/png;base64,AAAA'); window.reloadCompanyPrefs();
+  const a = { audit: getAuditLog().some(e => e.doc === 'INV-A-SECRET'), stamp: STAMP_DATA === 'data:image/png;base64,AAAA' };
+  window.CURRENT_COMPANY_ID = 'COMPANY_B'; window.reloadCompanyPrefs();
+  const b = { audit: getAuditLog().some(e => e.doc === 'INV-A-SECRET'), stamp: STAMP_DATA === 'data:image/png;base64,AAAA', auditCount: getAuditLog().length };
+  window.CURRENT_COMPANY_ID = 'COMPANY_A'; window.reloadCompanyPrefs();
+  const back = { audit: getAuditLog().some(e => e.doc === 'INV-A-SECRET'), stamp: STAMP_DATA === 'data:image/png;base64,AAAA' };
+  localStorage.removeItem('mk_audit_COMPANY_A'); localStorage.removeItem('mk_stamp_COMPANY_A');
+  window.CURRENT_COMPANY_ID = keep; window.reloadCompanyPrefs();
+  return { a, b, back };
+});
+check('Company A activity log and stamp are saved for company A', iso.a.audit && iso.a.stamp, JSON.stringify(iso.a));
+check('Company B on the same browser does NOT see company A activity log or stamp', !iso.b.audit && !iso.b.stamp && iso.b.auditCount === 0, JSON.stringify(iso.b));
+check('Company A gets its own log and stamp back when it signs in again', iso.back.audit && iso.back.stamp, JSON.stringify(iso.back));
+
 check('No JavaScript errors during the whole run', jsErrors.length === 0, jsErrors.join(' | '));
 await browser.close();
 const passed = results.filter(r => r.ok).length;
