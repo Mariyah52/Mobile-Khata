@@ -171,7 +171,7 @@ async function boot(){
           return;
         }
         CURRENT_COMPANY_ID=companyId; CURRENT_MEMBER={role:md.role||'viewer',status:md.status,name:md.name,email:md.email};
-        window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER;
+        window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER; if(window.reloadCompanyPrefs)window.reloadCompanyPrefs();
         try{
           const saSnap=await getDoc(doc(db,'superadmins',u.uid));
           window.IS_SUPER_ADMIN=saSnap.exists();
@@ -279,7 +279,7 @@ window.registerCompany=async()=>{
     // already fired once (and was ignored because of _registering) and won't fire
     // again on its own since the auth state itself hasn't changed again.
     _uid=uid; CURRENT_COMPANY_ID=companyId; CURRENT_MEMBER={role:'owner',status:'active',name:owner,email};
-    window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER;
+    window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER; if(window.reloadCompanyPrefs)window.reloadCompanyPrefs();
     try{const saSnap=await getDoc(doc(db,'superadmins',uid));window.IS_SUPER_ADMIN=saSnap.exists();}catch{window.IS_SUPER_ADMIN=false;}
     _registering=false;
     toast('✅ Company created! 14-day free trial started.');
@@ -551,7 +551,7 @@ window.joinCompany=async function(){
     try{await sendEmailVerification(cred.user);}catch{}
 
     _uid=uid; CURRENT_COMPANY_ID=companyCode; CURRENT_MEMBER={role,status:'active',name,email};
-    window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER;
+    window.CURRENT_COMPANY_ID=CURRENT_COMPANY_ID; window.CURRENT_MEMBER=CURRENT_MEMBER; if(window.reloadCompanyPrefs)window.reloadCompanyPrefs();
     try{const saSnap=await getDoc(doc(db,'superadmins',uid));window.IS_SUPER_ADMIN=saSnap.exists();}catch{window.IS_SUPER_ADMIN=false;}
     _registering=false;
     toast('✅ Welcome aboard!');

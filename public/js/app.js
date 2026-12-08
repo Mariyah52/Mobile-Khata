@@ -194,7 +194,10 @@ const DEFAULT_THEME={
 };
 // Lightweight local cache so the login/loading screen can show correct branding
 // even before Firebase has authenticated + synced (Firestore data isn't available pre-login).
-const BCACHE={g:k=>{try{return JSON.parse(localStorage.getItem('mk_cache_'+k)||'null');}catch{return null;}},s:(k,v)=>{try{localStorage.setItem('mk_cache_'+k,JSON.stringify(v));}catch{}}};
+// Browser-saved settings must never be shared between companies that log in on the same browser,
+// so every company-specific local key carries the company id once we know it.
+function mkKey(base){const c=window.CURRENT_COMPANY_ID;return c?base+'_'+c:base;}
+const BCACHE={g:k=>{try{return JSON.parse(localStorage.getItem(mkKey('mk_cache_'+k))||'null');}catch{return null;}},s:(k,v)=>{try{const j=JSON.stringify(v);localStorage.setItem(mkKey('mk_cache_'+k),j);if(!window.CURRENT_COMPANY_ID)return;localStorage.setItem('mk_cache_'+k,j);}catch{}}};
 function getBrand(){const db=window.DB||STATE;const d=(db.settings||[]).find(s=>s.id==='branding')||BCACHE.g('branding');return{...DEFAULT_BRAND,...(d||{})};}
 function getTheme(){const db=window.DB||STATE;const d=(db.settings||[]).find(s=>s.id==='theme')||BCACHE.g('theme');return{...DEFAULT_THEME,...(d||{})};}
 async function saveBrand(patch){const b={...getBrand(),...patch,id:'branding',updatedAt:new Date().toISOString()};const ok=await window.FSAVE('settings',b);if(ok){BCACHE.s('branding',b);applyBranding();}return ok?b:null;}
@@ -427,7 +430,7 @@ function requireAdmin(action) {
 // ═══════════════════════════════════════════════
 const MAX_AUDIT = 200;
 function getAuditLog() {
-  try { return JSON.parse(localStorage.getItem('mk_audit') || '[]'); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(mkKey('mk_audit')) || '[]'); } catch { return []; }
 }
 function addAudit(action, col, docNum, extra) {
   const log = getAuditLog();
@@ -441,7 +444,7 @@ function addAudit(action, col, docNum, extra) {
   };
   log.unshift(entry);
   if (log.length > MAX_AUDIT) log.splice(MAX_AUDIT);
-  localStorage.setItem('mk_audit', JSON.stringify(log));
+  localStorage.setItem(mkKey('mk_audit'), JSON.stringify(log));
   window.logAuditToFirestore?.(entry); // best-effort server-side mirror, never blocks the UI
 }
 
@@ -1092,10 +1095,14 @@ function bColor(s){if(['Paid','Delivered','Approved','GRN Received'].includes(s)
 function dl(id,items){return`<datalist id="${id}">${items.map(i=>`<option value="${esc(i)}">`).join('')}</datalist>`;}
 
 // Stamp settings
-let STAMP_DATA=localStorage.getItem('mk_stamp')||'';
+let STAMP_DATA=localStorage.getItem(mkKey('mk_stamp'))||'';
 // FIX #5: Signature visibility settings
-let SIG_SETTINGS=JSON.parse(localStorage.getItem('mk_sig')||'{"prep":true,"check":true,"auth":true,"showStamp":true}');
-function saveSigSettings(){localStorage.setItem('mk_sig',JSON.stringify(SIG_SETTINGS));}
+const SIG_DEFAULTS='{"prep":true,"check":true,"auth":true,"showStamp":true}';
+function loadSigSettings(){try{return JSON.parse(localStorage.getItem(mkKey('mk_sig'))||SIG_DEFAULTS);}catch{return JSON.parse(SIG_DEFAULTS);}}
+let SIG_SETTINGS=loadSigSettings();
+function saveSigSettings(){localStorage.setItem(mkKey('mk_sig'),JSON.stringify(SIG_SETTINGS));}
+// Called as soon as we know which company is signed in, so a previous company's settings never carry over.
+window.reloadCompanyPrefs=function(){STAMP_DATA=localStorage.getItem(mkKey('mk_stamp'))||'';SIG_SETTINGS=loadSigSettings();};
 
 // FIX #4: Stock reverse — track old status to reverse stock if needed
 function handleStockChange(key, doc2, old) {
@@ -1370,8 +1377,8 @@ function openStampSettings(){
   </div>`);
 }
 
-function uploadStamp(input){const file=input.files[0];if(!file)return;const reader=new FileReader();reader.onload=e=>{STAMP_DATA=e.target.result;localStorage.setItem('mk_stamp',STAMP_DATA);toast('✅ Stamp saved!');closeMod();};reader.readAsDataURL(file);}
-function removeStamp(){STAMP_DATA='';localStorage.removeItem('mk_stamp');toast('Stamp removed.');closeMod();}
+function uploadStamp(input){const file=input.files[0];if(!file)return;const reader=new FileReader();reader.onload=e=>{STAMP_DATA=e.target.result;localStorage.setItem(mkKey('mk_stamp'),STAMP_DATA);toast('✅ Stamp saved!');closeMod();};reader.readAsDataURL(file);}
+function removeStamp(){STAMP_DATA='';localStorage.removeItem(mkKey('mk_stamp'));toast('Stamp removed.');closeMod();}
 
 // ═══ ITEMS TABLE ═══
 let _rc=0,_formType='';
@@ -2035,7 +2042,7 @@ function renderAudit(){
       <div style="display:flex;gap:6px;">
         <button class="btn bo bs" onclick="exportBackup()">📥 Backup Data</button>
         ${isAdmin()?`<button class="btn bo bs" onclick="openImportModal()">📊 Import Excel/CSV</button>`:''}
-        ${isAdmin()?`<button class="btn bd bs" onclick="if(confirm('Clear audit log?')){localStorage.removeItem('mk_audit');renderApp();}">🗑️ Clear Log</button>`:''}
+        ${isAdmin()?`<button class="btn bd bs" onclick="if(confirm('Clear audit log?')){localStorage.removeItem(mkKey('mk_audit'));renderApp();}">🗑️ Clear Log</button>`:''}
       </div>
     </div>
     <div class="card" style="padding:0;overflow:hidden;">
