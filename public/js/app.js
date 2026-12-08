@@ -1541,6 +1541,14 @@ async function saveForm(type){
   const chips=Array.from(document.querySelectorAll('#cChips .chip.on')).map(el=>{const m=el.getAttribute('onclick').match(/'([^']+)'/);return m?m[1]:null;}).filter(Boolean);
   const baseCur=getBrand().currency||'PKR';
   const currency=isChallan?baseCur:(g('fCurrency')||baseCur);
+  // A foreign-currency document with no real exchange rate (blank or still the default 1) would be
+  // counted 1:1 in the base currency on the Dashboard, so ask before saving it that way.
+  if(!isChallan&&currency!==baseCur){
+    const typedRate=parseFloat(g('fExRate'));
+    if(!typedRate||typedRate===1){
+      if(!confirm(`Exchange rate is ${typedRate||'empty'}. This ${currency} document will be counted as ${baseCur} 1:1 on the Dashboard and reports.\n\nPress Cancel to go back and enter the real rate (1 ${currency} = ? ${baseCur}).`))return;
+    }
+  }
   const exRate=(isChallan||currency===baseCur)?1:(parseFloat(g('fExRate'))||1);
   const totalBase=+(total*exRate).toFixed(2);
   const doc2={id:g('fId'),number:g('fNum'),type,date:g('fDate'),dueDate:isChallan?'':g('fDue'),
