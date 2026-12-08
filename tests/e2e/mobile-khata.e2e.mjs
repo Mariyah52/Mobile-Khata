@@ -80,6 +80,18 @@ const tabs = await page.$$eval('.nav-tab', t => t.map(x => x.textContent.trim())
 values.tabs = tabs.length;
 check('Workspace opens with menu tabs', tabs.length >= 10, `${tabs.length} tabs`);
 await shot('02-dashboard');
+const emptyCard = await page.evaluate(async () => {
+  const cols = ['quotations','challans','invoices','salestaxinvoices','commercialbills','purchases','customers','suppliers','products','payments','expenses'];
+  const saved = {}; cols.forEach(c => { saved[c] = window.DB[c]; window.DB[c] = []; });
+  go('dashboard'); await new Promise(r => setTimeout(r, 300));
+  const shown = /Moving from another account/i.test(document.querySelector('main').innerText);
+  cols.forEach(c => { window.DB[c] = saved[c]; });
+  go('dashboard'); await new Promise(r => setTimeout(r, 200));
+  const hiddenWithData = !/Moving from another account/i.test(document.querySelector('main').innerText);
+  return { shown, hiddenWithData };
+});
+check('Empty account offers "import your old data" (and hides it once data exists)', emptyCard.shown && emptyCard.hiddenWithData, JSON.stringify(emptyCard));
+
 
 // 3. Add a customer
 await go('parties'); await clickText(/Add Customer/);
@@ -164,6 +176,27 @@ check('Urdu language works', jsErrors.length === 0, jsErrors.join(' | '));
 // 11. Data survives a reload (demo mode keeps it on the device)
 await page.reload(); await page.waitForTimeout(1500); await go('invoices');
 check('Data kept after reload', (await visibleText()).includes('Test Traders'));
+
+// 11b. A client sets up a NEW account with old data from a JSON backup (different number prefix)
+await page.evaluate(async () => {
+  const backup = { version: '1.1', exportedAt: '2026-01-01T00:00:00.000Z', data: {
+    customers: [{ id: 'OLD-C1', name: 'Old Client Ltd', phone: '0300' }],
+    products: [{ id: 'OLD-P1', name: 'Old Widget', unit: 'pcs', saleRate: 50, stock: 7 }],
+    invoices: [{ id: 'OLD-I1', number: 'XYZ-1020-24', type: 'Invoice', date: '2024-05-01', customerName: 'Old Client Ltd',
+      items: [{ description: 'Old Widget', unit: 'pcs', qty: 1, rate: 50 }], subtotal: 50, total: 50, totalBase: 50, currency: 'PKR', exRate: 1, status: 'Unpaid' }],
+    payments: [{ id: 'OLD-PM1', type: 'received', amount: 10, date: '2024-05-02', partyName: 'Old Client Ltd', invoiceRef: 'XYZ-1020-24' }]
+  } };
+  await importBackup({ files: [new File([JSON.stringify(backup)], 'backup.json', { type: 'application/json' })] });
+});
+await page.waitForTimeout(800);
+const restored = await page.evaluate(() => ({
+  c: DB.customers.some(x => x.id === 'OLD-C1'), p: DB.products.some(x => x.id === 'OLD-P1'),
+  i: DB.invoices.some(x => x.id === 'OLD-I1'), pm: DB.payments.some(x => x.id === 'OLD-PM1'),
+  next: genDocNum('INV')
+}));
+check('Old data restored from JSON backup (customers, products, invoices, payments)', restored.c && restored.p && restored.i && restored.pm, JSON.stringify(restored));
+const nextN = parseInt((restored.next.match(/-(\d+)-/) || [])[1] || '0', 10);
+check('New invoice numbers continue after the imported ones (no duplicates)', nextN > 1020, restored.next);
 
 // 12. Service worker file is deployed (offline mode / install as app need it)
 const swRes = await page.evaluate(async () => { const r = await fetch('/sw.js', { cache: 'no-store' }); return { status: r.status, type: r.headers.get('content-type') || '' }; });
