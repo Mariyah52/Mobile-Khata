@@ -165,6 +165,10 @@ check('Urdu language works', jsErrors.length === 0, jsErrors.join(' | '));
 await page.reload(); await page.waitForTimeout(1500); await go('invoices');
 check('Data kept after reload', (await visibleText()).includes('Test Traders'));
 
+// 12. Service worker file is deployed (offline mode / install as app need it)
+const swRes = await page.evaluate(async () => { const r = await fetch('/sw.js', { cache: 'no-store' }); return { status: r.status, type: r.headers.get('content-type') || '' }; });
+check('Service worker file (sw.js) is served', swRes.status === 200 && /javascript/.test(swRes.type), JSON.stringify(swRes));
+
 check('No JavaScript errors during the whole run', jsErrors.length === 0, jsErrors.join(' | '));
 await browser.close();
 const passed = results.filter(r => r.ok).length;
