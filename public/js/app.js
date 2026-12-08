@@ -840,7 +840,7 @@ function exportBackup() {
   const backup = {
     exportedAt: new Date().toISOString(),
     exportedBy: myDisplayName(),
-    version: '1.0',
+    version: '1.1',
     data: {
       quotations: db.quotations || [],
       challans:   db.challans   || [],
@@ -854,6 +854,7 @@ function exportBackup() {
       payments:   db.payments   || [],
       expenses:   db.expenses   || [],
       bankaccounts: db.bankaccounts || [],
+      settings: (db.settings || []).filter(x => x && (x.id === 'branding' || x.id === 'theme')),
     }
   };
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -867,45 +868,73 @@ function exportBackup() {
   toast('✅ Backup downloaded!');
 }
 
-function importBackup(input) {
-  if (!requireAdmin('import data')) return;
-  const file = input.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    try {
-      const backup = JSON.parse(e.target.result);
-      if (!backup.data) { toast('❌ Invalid backup file!'); return; }
-      const db = window.DB || STATE;
-      const cols = ['quotations','challans','invoices','salestaxinvoices','commercialbills','purchases','customers','suppliers','products','payments','expenses','bankaccounts'];
-      cols.forEach(col => {
-        if (backup.data[col]) {
-          db[col] = backup.data[col];
-          // persist locally too
-          try { localStorage.setItem('mk_' + col, JSON.stringify(db[col])); } catch {}
-          // sync to Firebase if connected
-          if (window.FSAVE && window.FSAVE !== window.FDEL) {
-            backup.data[col].forEach(doc2 => {
-              try { window.FSAVE(col, doc2); } catch {}
-            });
-          }
-        }
-      });
-      addAudit('IMPORT', 'all', '', `Restored from backup (${backup.exportedAt})`);
-      toast('✅ Data restored successfully!');
-      closeAllMods();
-      renderApp();
-    } catch(err) {
-      toast('❌ Error reading backup: ' + err.message);
-    }
-  };
-  reader.readAsText(file);
+// After old data is brought in (JSON backup or Excel), raise the document-number counters
+// above the highest imported number so the next invoice/quotation never reuses an old number,
+// even when the new account uses a different number prefix.
+async function seedCountersFromDocs(source){
+  const map={QT:'quotations',DC:'challans',INV:'invoices',STI:'salestaxinvoices',CB:'commercialbills',PO:'purchases'};
+  for(const [pfx,col] of Object.entries(map)){
+    let max=0;
+    (source[col]||[]).forEach(d=>{const m=String((d&&d.number)||'').match(/-(\d+)-\d+$/);if(m)max=Math.max(max,parseInt(m[1],10));});
+    if(max<=0)continue;
+    const key='mk_cnt_'+pfx;
+    if(max>(parseInt(localStorage.getItem(key)||'0',10)||0))localStorage.setItem(key,String(max));
+    if(window.seedDocCounter)await window.seedDocCounter(pfx,max);
+  }
+}
+
+// Restore a Mobile Khata JSON backup into the CURRENT account (this is how a client sets up a
+// new account with their old data). Merge-only: records with the same ID are overwritten,
+// nothing else is deleted. Every record is saved and checked, and the result is reported honestly.
+async function importBackup(input){
+  if(!requireAdmin('import data'))return;
+  const file=input&&input.files&&input.files[0];
+  if(!file)return;
+  let backup;
+  try{backup=JSON.parse(await file.text());}
+  catch(err){toast('❌ Could not read this file — it is not a valid JSON backup.');return;}
+  if(!backup||typeof backup!=='object'||!backup.data||typeof backup.data!=='object'){toast('❌ Invalid backup file — choose a Mobile Khata backup (.json).');return;}
+  const cols=['quotations','challans','invoices','salestaxinvoices','commercialbills','purchases','customers','suppliers','products','payments','expenses','bankaccounts'];
+  const plan={};let total=0;
+  cols.forEach(col=>{
+    const arr=Array.isArray(backup.data[col])?backup.data[col].filter(d=>d&&typeof d==='object'&&!Array.isArray(d)):[];
+    arr.forEach(d=>{if(!d.id)d.id='IMP'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);});
+    if(arr.length){plan[col]=arr;total+=arr.length;}
+  });
+  // Company look & name come across only when this account has none yet (never overwrites an existing setup).
+  let settingsToRestore=[];
+  if(Array.isArray(backup.data.settings)&&!getBrand().name){
+    settingsToRestore=backup.data.settings.filter(x=>x&&typeof x==='object'&&(x.id==='branding'||x.id==='theme'));
+  }
+  if(total===0&&settingsToRestore.length===0){toast('ℹ️ This backup has no records to import.');return;}
+  const summary=Object.entries(plan).map(([c,a])=>`${a.length} ${c}`).join(', ');
+  if(!confirm(`Import ${total} record${total!==1?'s':''} (${summary}) into this account?\n\nRecords with the same ID are overwritten. Nothing else is deleted.`))return;
+
+  let ok=0,fail=0,stopped=false;
+  const jobs=[];
+  Object.entries(plan).forEach(([col,arr])=>arr.forEach(d=>jobs.push([col,d])));
+  settingsToRestore.forEach(d=>jobs.push(['settings',d]));
+  const CHUNK=10;
+  for(let i=0;i<jobs.length&&!stopped;i+=CHUNK){
+    const chunk=jobs.slice(i,i+CHUNK);
+    const res=await Promise.all(chunk.map(async([col,d])=>{try{return !!(await window.FSAVE(col,d));}catch{return false;}}));
+    const good=res.filter(Boolean).length;
+    ok+=good;fail+=res.length-good;
+    if(good===0)stopped=true; // a whole batch failed (permissions / subscription / network) — stop instead of spamming errors
+    if(jobs.length>CHUNK&&i+CHUNK<jobs.length)toast(`⏳ Importing… ${Math.min(i+CHUNK,jobs.length)} of ${jobs.length}`,1500);
+  }
+  try{await seedCountersFromDocs(plan);}catch(e){console.warn('counter seeding failed',e);}
+  addAudit('IMPORT','all','',`Backup import (${backup.exportedAt||'unknown date'}): ${ok} saved${fail?`, ${fail} failed`:''}`);
+  closeAllMods();
+  renderApp();
+  if(fail===0)toast(`✅ Imported ${ok} record${ok!==1?'s':''} from your backup.`,4500);
+  else toast(`⚠️ Imported ${ok} of ${jobs.length}. ${fail} could not be saved${stopped?' — import stopped; check your role and subscription, then try again':''}.`,7000);
 }
 
 // FIX: Renumber old documents to AL-XXXX-YY format
 function renumberOldDocs() {
   if(!requireAdmin('renumber documents')) return;
-  if(!confirm('Purane documents ko AL-XXXX-26 format mein convert karein?\n\nYe sab Quotations, Challans, Invoices, Purchase Orders ko naye number denge. Continue?')) return;
+  if(!confirm('Convert old documents to the AL-XXXX-26 number format?\n\nThis gives every Quotation, Challan, Invoice and Purchase Order a new number. Continue?')) return;
   const db = window.DB || STATE;
   const yy = String(new Date().getFullYear()).slice(-2);
   const map = { quotations:'QT', challans:'DC', invoices:'INV', purchases:'PO' };
@@ -960,13 +989,13 @@ function openBackupModal() {
 
   <div class="card" style="margin-bottom:14px;padding:16px;">
     <div class="ct">📥 Export Backup</div>
-    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">Sab data (invoices, challans, customers, products) ek JSON file mein download hoga. Ye file safe rakhna — is se data restore ho sakta hai.</p>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">Downloads all your data (invoices, challans, customers, products, payments, company settings) as one JSON file. Keep it safe — you can restore it into any Mobile Khata account, including a brand-new one.</p>
     <button class="btn bp bl" style="width:100%;justify-content:center;" onclick="exportBackup()">📥 Download Backup (JSON)</button>
   </div>
 
   <div class="card" style="margin-bottom:14px;padding:16px;">
     <div class="ct">📤 Restore from Backup</div>
-    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">⚠️ Existing data overwrite ho jayega. Pehle backup lena.</p>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">Starting a new account? Select your old backup file to bring all your data across. Records with the same ID are overwritten; nothing else is deleted.</p>
     ${isAdmin()
       ? `<label style="display:block;background:#F1ECFB;border:2px dashed var(--border);border-radius:10px;padding:20px;text-align:center;cursor:pointer;">
           <div style="font-size:24px;margin-bottom:6px;">📤</div>
@@ -1812,6 +1841,11 @@ function renderDash(){
         <button class="btn bo bs" onclick="openStampSettings()">🖋️ Stamp</button>
       </div>
     </div>
+    ${(isAdmin()&&['quotations','challans','invoices','salestaxinvoices','commercialbills','purchases','customers','suppliers','products','payments','expenses'].every(c=>!((window.DB||STATE)[c]||[]).length))?`<div class="card" style="margin-bottom:14px;padding:16px;border:2px dashed var(--border);">
+      <div class="ct">👋 Moving from another account or system?</div>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:10px;">Bring your old data across and carry on where you left off — your customers, products, invoices, payments and numbering.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn bp bl" onclick="openBackupModal()">📤 Restore a Mobile Khata backup (.json)</button><button class="btn bo bl" onclick="openImportModal()">📊 Import from Excel / CSV</button></div>
+    </div>`:''}
     <div class="g4" style="margin-bottom:14px;">
       <div class="stat" style="background:var(--navy);"><div class="sn" style="font-size:18px;">${fmt(tSales)}</div><div class="sl">Total Sales</div></div>
       <div class="stat" style="background:var(--green);"><div class="sn" style="font-size:18px;">${fmt(tPaid)}</div><div class="sl">Amount Received</div></div>

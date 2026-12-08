@@ -57,6 +57,22 @@ window.reserveDocNumber=async function(typePrefix,floor){
   catch(e){console.warn('reserveDocNumber failed, using local counter',e&&e.code||e);return null;}
 };
 
+// Raise this company's server-side counter to at least n (used after importing old data so new
+// documents continue after the highest imported number). Never lowers an existing counter.
+window.seedDocCounter=async function(typePrefix,n){
+  n=Math.floor(Number(n));
+  if(_demo||!db||!CURRENT_COMPANY_ID||!(n>0))return false;
+  const ref=doc(db,'companies',CURRENT_COMPANY_ID,'counters',typePrefix);
+  try{
+    await runTransaction(db,async tx=>{
+      const snap=await tx.get(ref);
+      const cur=snap.exists()?(Number(snap.data().n)||0):0;
+      if(n>cur)tx.set(ref,{n,updatedAt:new Date().toISOString()});
+    });
+    return true;
+  }catch(e){console.warn('seedDocCounter failed',typePrefix,e&&e.code||e);return false;}
+};
+
 // ── Subscription payments (manual EasyPaisa / JazzCash / bank transfer) ──
 // The document ID is the normalised transaction ID, so the same transaction
 // ID can never be submitted twice (enforced by firestore.rules, not just here).
