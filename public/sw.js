@@ -3,7 +3,7 @@
  * - Falls back to the cache when offline, so the app still opens.
  * - Never touches Firebase / Google API calls (Firestore has its own offline cache).
  */
-const CACHE = 'mobile-khata-v1';
+const CACHE = 'mobile-khata-v2';
 const CORE = [
   '/',
   '/index.html',

@@ -136,7 +136,7 @@ async function boot(){
       if(snap.exists()){window.PLATFORM_CONFIG=snap.data();try{localStorage.setItem('mk_platform_cfg',JSON.stringify(snap.data()));}catch{}}
     }).catch(()=>{});
     onAuthStateChanged(auth,async u=>{
-      if(!u){CURRENT_COMPANY_ID=null;CURRENT_MEMBER=null;window.CURRENT_COMPANY_ID=null;window.CURRENT_MEMBER=null;window.IS_SUPER_ADMIN=false;showLogin();return;}
+      if(!u){clearSessionData();CURRENT_COMPANY_ID=null;CURRENT_MEMBER=null;window.CURRENT_COMPANY_ID=null;window.CURRENT_MEMBER=null;window.IS_SUPER_ADMIN=false;showLogin();return;}
       if(_registering)return; // registerCompany()/joinCompany() is mid-write — let it finish and launch the app itself, don't race it
       _uid=u.uid;
       try{
@@ -228,7 +228,7 @@ window.forgotPassword=async()=>{
   try{await sendPasswordResetEmail(auth,email);toast('✅ Password reset email sent to '+email);}
   catch(e){toast('❌ '+authErrorMessage(e));}
 };
-window.doSignOut=async()=>{if(!confirm('Sign out?'))return;Object.values(UNSUB).forEach(u=>u&&u());window.TEAM_MEMBERS=null;window.TEAM_INVITES=null;window.SERVER_AUDIT=null;window.SERVER_ERRORS=null;window.IS_SUPER_ADMIN=false;if(window.resetView)resetView();if(!_demo&&auth)await fbOut(auth);else{localStorage.removeItem('mk_demo');location.reload();}};
+window.doSignOut=async()=>{if(!confirm('Sign out?'))return;clearSessionData();window.IS_SUPER_ADMIN=false;if(window.resetView)resetView();if(!_demo&&auth)await fbOut(auth);else{localStorage.removeItem('mk_demo');location.reload();}};
 
 // ═══ COMPANY REGISTRATION (customer self-service — creates company + owner user + trial) ═══
 function slugify(s){return String(s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'').slice(0,40)||'company';}
@@ -565,6 +565,20 @@ window.joinCompany=async function(){
   }
 };
 
+// Wipes everything held in memory for the previous company. Called on sign-out,
+// on the signed-out auth state, and before subscribing for a new company, so one
+// company's customers/products/invoices can never show on the next sign-in
+// from the same browser tab.
+function clearSessionData(){
+  Object.values(UNSUB).forEach(u=>{try{u&&u();}catch{}});
+  Object.keys(UNSUB).forEach(k=>delete UNSUB[k]);
+  Object.keys(STATE).forEach(k=>{STATE[k]=[];});
+  Object.keys(LAST_DOC).forEach(k=>delete LAST_DOC[k]);
+  window.HAS_MORE={};
+  window.COMPANY_ACCOUNT=null;
+  window.TEAM_MEMBERS=null;window.TEAM_INVITES=null;window.SERVER_AUDIT=null;window.SERVER_ERRORS=null;
+}
+
 function launchApp(user){
   document.getElementById('mainNav').style.display='block';document.getElementById('app').style.display='block';
   const vBtn=document.getElementById('voiceCmdBtn');if(vBtn&&!window.IS_SUPER_ADMIN)vBtn.style.display='flex';
@@ -605,6 +619,7 @@ const LAST_DOC={};
 window.HAS_MORE={};
 
 function subscribeAll(){
+  Object.keys(STATE).forEach(k=>{STATE[k]=[];});
   COLS.forEach(col=>{
     if(UNSUB[col])UNSUB[col]();
     const isPaginated=PAGINATED_COLS.includes(col);
